@@ -91,3 +91,23 @@ def test_mask_skips_empty_redis_literals(monkeypatch):
     monkeypatch.setitem(rate, "redis_password", "")
     monkeypatch.setitem(rate, "redis_host", "")
     assert masking.mask("a b") == "a b"
+
+
+PLUGIN_CASES = [case for case in SHARED_CASES if case["kind"] == "plugin"]
+
+
+def _deck_diff(document):
+    rendered = json.dumps(document, indent=2, ensure_ascii=False)
+    return "\n".join("+" + line for line in rendered.splitlines())
+
+
+def _parse_deck_diff(masked):
+    return json.loads("\n".join(line[1:] for line in masked.splitlines()))
+
+
+@pytest.mark.parametrize("case", PLUGIN_CASES, ids=lambda case: case["name"])
+def test_mask_plugin_case_as_deck_diff(case):
+    original = deepcopy(case["input"])
+    expected = mask_plugin(deepcopy(case["input"]))
+    parsed = _parse_deck_diff(mask(_deck_diff(original)))
+    assert parsed == expected

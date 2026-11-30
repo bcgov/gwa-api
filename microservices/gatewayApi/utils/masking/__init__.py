@@ -2,12 +2,14 @@
 
 What counts as a secret is data in rules.json, shared with the Portal Kong
 feeder. mask_plugin walks a plugin config. mask_document walks a whole gateway
-document. mask() scrubs deck stdout and then the platform rate-limiting Redis
-password and host.
+document. mask() masks deck's human diff: JSON lines are decoded and walked
+with the same field rules, and other text is scrubbed. The platform
+rate-limiting Redis password and host are then replaced.
 """
 
 import json
 import re
+from copy import deepcopy
 from pathlib import Path
 
 import config
@@ -35,6 +37,15 @@ def _compile_text_rule(rule):
 
 
 text_rules = [_compile_text_rule(rule) for rule in rules["textRules"]]
+
+_KEY_LINE = re.compile(
+    r'^(?P<indent>[ \t]*)"(?P<key>(?:\\.|[^"\\])*)"(?P<sep>\s*:\s*)(?P<value>.+)$'
+)
+_STRING_LINE = re.compile(
+    r'^(?P<indent>[ \t]*)(?P<value>"(?:\\.|[^"\\])*")$'
+)
+_CLOSE_LINE = re.compile(r"^(?P<indent>[ \t]*)[}\]]$")
+_OPEN_LINE = re.compile(r"^(?P<indent>[ \t]*)[{\[]$")
 
 
 def is_secret_field(key, parent_key):
@@ -156,9 +167,159 @@ def mask_document(document):
     return mask_config(document, ["document"])
 
 
+def _name_value_list(path):
+    parent = path[-1] if path else ""
+    return parent in rules["nameValueLists"]["fields"] and not any(
+        key in path for key in rules["nameValueLists"]["except"]
+    )
+
+
+def _mask_structured(key, parsed, path):
+    parent = path[-1] if path else ""
+    if is_secret_field(key, parent) and is_maskable(parsed):
+        return MASK
+    if parent in rules["headerMaps"] and is_secret_name(key) and is_maskable(parsed):
+        return MASK
+    if isinstance(parsed, str):
+        return scrub_text(parsed)
+    if isinstance(parsed, (dict, list)):
+        clone = deepcopy(parsed)
+        mask_config(clone, path + [key])
+        return clone
+    return parsed
+
+
+def _mask_array_element(parsed, path):
+    if isinstance(parsed, str):
+        entry = mask_name_value_entry(parsed) if _name_value_list(path) else parsed
+        return scrub_text(entry)
+    if isinstance(parsed, (dict, list)):
+        clone = deepcopy(parsed)
+        mask_config(clone, path)
+        return clone
+    return parsed
+
+
+def _unwind(stack, indent):
+    while stack and stack[-1]["indent"] >= indent:
+        stack.pop()
+
+
+def _split_comma(body):
+    stripped = body.rstrip()
+    if stripped.endswith(","):
+        return stripped[:-1].rstrip(), ","
+    return stripped, ""
+
+
+def _split_marker(line):
+    if line[:1] in "+- " and line[1:].lstrip()[:1] in '"{[]}':
+        return line[0], line[1:]
+    return "", line
+
+
+def _rewrite_json_line(body, stack):
+    if stack and stack[-1].get("kind") == "skip":
+        core, comma = _split_comma(body)
+        close_line = _CLOSE_LINE.match(core)
+        if close_line and len(close_line.group("indent")) <= stack[-1]["indent"]:
+            stack.pop()
+            return ("skip-close", comma)
+        return ("skip-drop",)
+
+    core, comma = _split_comma(body)
+    key_line = _KEY_LINE.match(core)
+    if key_line:
+        indent = key_line.group("indent")
+        try:
+            key = json.loads('"%s"' % key_line.group("key"))
+        except json.JSONDecodeError:
+            return None
+        raw_value = key_line.group("value")
+        if raw_value in ("{", "["):
+            _unwind(stack, len(indent))
+            path = [item["key"] for item in stack]
+            parent = path[-1] if path else ""
+            if is_secret_field(key, parent):
+                stack.append({"indent": len(indent), "key": key, "kind": "skip"})
+                return ("skip-open", "%s\"%s\"%s%s" % (
+                    indent,
+                    key_line.group("key"),
+                    key_line.group("sep"),
+                    json.dumps(MASK, ensure_ascii=False),
+                ))
+            stack.append({
+                "indent": len(indent),
+                "key": key,
+                "kind": "array" if raw_value == "[" else "object",
+            })
+            return body
+        try:
+            parsed = json.loads(raw_value)
+        except json.JSONDecodeError:
+            return None
+        _unwind(stack, len(indent))
+        masked = _mask_structured(key, parsed, [item["key"] for item in stack])
+        if masked == parsed:
+            return body
+        return "%s\"%s\"%s%s%s" % (
+            indent,
+            key_line.group("key"),
+            key_line.group("sep"),
+            json.dumps(masked, ensure_ascii=False),
+            comma,
+        )
+
+    close_line = _CLOSE_LINE.match(core)
+    if close_line:
+        _unwind(stack, len(close_line.group("indent")))
+        return body
+
+    open_line = _OPEN_LINE.match(core)
+    if open_line:
+        _unwind(stack, len(open_line.group("indent")))
+        return body
+
+    string_line = _STRING_LINE.match(core)
+    if string_line:
+        try:
+            parsed = json.loads(string_line.group("value"))
+        except json.JSONDecodeError:
+            return None
+        indent = string_line.group("indent")
+        _unwind(stack, len(indent))
+        masked = _mask_array_element(parsed, [item["key"] for item in stack])
+        if masked == parsed:
+            return body
+        return "%s%s%s" % (indent, json.dumps(masked, ensure_ascii=False), comma)
+    return None
+
+
+def _mask_deck_text(payload):
+    ends_newline = payload.endswith("\n")
+    stack = []
+    lines = []
+    for line in payload.splitlines():
+        marker, body = _split_marker(line)
+        rewritten = _rewrite_json_line(body, stack)
+        if isinstance(rewritten, tuple):
+            if rewritten[0] == "skip-open":
+                lines.append(marker + rewritten[1])
+            elif rewritten[0] == "skip-close" and rewritten[1] and lines:
+                lines[-1] = lines[-1] + rewritten[1]
+            continue
+        if rewritten is None:
+            rewritten = scrub_text(body)
+        lines.append(marker + rewritten)
+    text = "\n".join(lines)
+    if ends_newline:
+        text += "\n"
+    return text
+
+
 def mask(payload):
-    """Scrub deck stdout, then the platform Redis password and host."""
-    returned = scrub_text(payload)
+    """Mask deck stdout, then the platform Redis password and host."""
+    returned = _mask_deck_text(payload)
     redis = conf["plugins"]["rate_limiting"]
     for val in (redis["redis_password"], redis["redis_host"]):
         if isinstance(val, str) and val != "":
