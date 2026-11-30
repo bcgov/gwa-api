@@ -1,7 +1,11 @@
 """Mask secrets in Kong gateway configuration and deck output.
 
 What counts as a secret is data in rules.json, shared with the Portal Kong
-feeder. mask_plugin walks a plugin config. mask_document walks a whole gateway
+feeder. The source of truth for rules.json and cases.json is
+bcgov/api-services-portal feeds/kong/masking/. Change the rules there first,
+then copy both files here.
+
+mask_plugin walks a plugin config. mask_document walks a whole gateway
 document. mask() masks deck's human diff: JSON lines are decoded and walked
 with the same field rules, and other text is scrubbed. The platform
 rate-limiting Redis password and host are then replaced.

@@ -1,4 +1,5 @@
 import json
+import re
 from copy import deepcopy
 from pathlib import Path
 
@@ -7,8 +8,11 @@ import pytest
 from utils.masking import mask, mask_plugin, scrub_text
 
 CASES_PATH = Path(__file__).resolve().parents[2] / "utils" / "masking" / "cases.json"
+RULES_PATH = CASES_PATH.with_name("rules.json")
 with CASES_PATH.open(encoding="utf-8") as cases_file:
     SHARED_CASES = json.load(cases_file)["cases"]
+with RULES_PATH.open(encoding="utf-8") as rules_file:
+    RULES = json.load(rules_file)
 
 CERT_DIFF = """\
 updating certificate 8fc131ef-9752-43a4-ba70-eb10ba442d4e
@@ -93,6 +97,17 @@ def test_mask_skips_empty_redis_literals(monkeypatch):
     assert masking.mask("a b") == "a b"
 
 
+def _all_strings(value):
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, dict):
+        return [item for child in value.values() for item in _all_strings(child)]
+    if isinstance(value, list):
+        return [item for child in value for item in _all_strings(child)]
+    return []
+
+
+CASE_STRINGS = [text for case in SHARED_CASES for text in _all_strings(case["input"])]
 PLUGIN_CASES = [case for case in SHARED_CASES if case["kind"] == "plugin"]
 
 
@@ -136,3 +151,20 @@ def test_mask_keeps_consumer_username():
     assert consumer["custom_id"] == "client-123"
     assert consumer["plugins"][0]["config"]["redis"]["username"] == "****"
     assert consumer["plugins"][0]["config"]["redis"]["password"] == "****"
+
+
+@pytest.mark.parametrize("rule", RULES["textRules"], ids=lambda rule: rule["name"])
+def test_text_rule_is_valid_and_covered(rule):
+    flags = re.ASCII
+    if rule.get("ignoreCase"):
+        flags |= re.IGNORECASE
+    regex = re.compile(rule["pattern"], flags)
+    matches = [match for text in CASE_STRINGS for match in regex.finditer(text)]
+    assert matches, "no case exercises this rule"
+    if rule["mask"] == "match":
+        return
+    for match in matches:
+        assert "".join(part or "" for part in match.groups()) == match.group(0)
+        assert rule["group"] <= len(match.groups())
+        if rule["mask"] == "group-if-secret-name":
+            assert rule["nameGroup"] <= len(match.groups())
