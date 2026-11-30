@@ -119,6 +119,12 @@ def is_maskable(value):
     return not is_vault_reference(value)
 
 
+def _visible_consumer_username(key, parent_key):
+    # A Kong consumer's username is its name. basic-auth usernames sit under
+    # the credential list, so they stay masked.
+    return parent_key == "consumers" and key.lower() == "username"
+
+
 def is_plain_object(value):
     return isinstance(value, dict)
 
@@ -141,7 +147,11 @@ def mask_config(node, path=None):
     elif is_plain_object(node):
         for key in list(node.keys()):
             value = node[key]
-            if is_secret_field(key, parent_key) and is_maskable(value):
+            if (
+                is_secret_field(key, parent_key)
+                and is_maskable(value)
+                and not _visible_consumer_username(key, parent_key)
+            ):
                 node[key] = MASK
             elif key in rules["headerMaps"] and is_plain_object(value):
                 for name in list(value.keys()):
@@ -176,6 +186,8 @@ def _name_value_list(path):
 
 def _mask_structured(key, parsed, path):
     parent = path[-1] if path else ""
+    if _visible_consumer_username(key, parent):
+        return scrub_text(parsed) if isinstance(parsed, str) else parsed
     if is_secret_field(key, parent) and is_maskable(parsed):
         return MASK
     if parent in rules["headerMaps"] and is_secret_name(key) and is_maskable(parsed):
@@ -240,7 +252,7 @@ def _rewrite_json_line(body, stack):
             _unwind(stack, len(indent))
             path = [item["key"] for item in stack]
             parent = path[-1] if path else ""
-            if is_secret_field(key, parent):
+            if is_secret_field(key, parent) and not _visible_consumer_username(key, parent):
                 stack.append({"indent": len(indent), "key": key, "kind": "skip"})
                 return ("skip-open", "%s\"%s\"%s%s" % (
                     indent,

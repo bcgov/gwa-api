@@ -150,3 +150,30 @@ def test_activity_masking_nested_redis_and_headers(app):
     assert "supersecret" not in rendered
     assert "secret-token" not in rendered
     assert "abc123" not in rendered
+
+
+def test_activity_masking_keeps_consumer_username(app):
+    document = {
+        "consumers": [
+            {
+                "username": "client-123",
+                "custom_id": "client-123",
+                "plugins": [
+                    {
+                        "name": "rate-limiting",
+                        "config": {
+                            "redis": {"username": "redis-user", "password": "pw"}
+                        },
+                    }
+                ],
+            }
+        ]
+    }
+    rendered, masked = _masked(document)
+    consumer = masked["consumers"][0]
+    assert consumer["username"] == "client-123"
+    assert consumer["custom_id"] == "client-123"
+    assert consumer["plugins"][0]["config"]["redis"]["username"] == "****"
+    assert consumer["plugins"][0]["config"]["redis"]["password"] == "****"
+    assert "redis-user" not in rendered
+    assert "pw" not in rendered

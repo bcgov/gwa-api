@@ -111,3 +111,28 @@ def test_mask_plugin_case_as_deck_diff(case):
     expected = mask_plugin(deepcopy(case["input"]))
     parsed = _parse_deck_diff(mask(_deck_diff(original)))
     assert parsed == expected
+
+
+def test_mask_keeps_consumer_username():
+    document = {
+        "consumers": [
+            {
+                "username": "client-123",
+                "custom_id": "client-123",
+                "plugins": [
+                    {
+                        "name": "rate-limiting",
+                        "config": {
+                            "redis": {"username": "redis-user", "password": "pw"}
+                        },
+                    }
+                ],
+            }
+        ]
+    }
+    parsed = _parse_deck_diff(mask(_deck_diff(document)))
+    consumer = parsed["consumers"][0]
+    assert consumer["username"] == "client-123"
+    assert consumer["custom_id"] == "client-123"
+    assert consumer["plugins"][0]["config"]["redis"]["username"] == "****"
+    assert consumer["plugins"][0]["config"]["redis"]["password"] == "****"
