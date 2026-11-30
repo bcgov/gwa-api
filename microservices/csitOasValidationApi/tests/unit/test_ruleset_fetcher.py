@@ -72,6 +72,11 @@ def source_repo(tmp_path):
     return {"url": f"file://{repo}", "path": repo, "commit_1": commit_1, "commit_2": commit_2}
 
 
+def tag_names(cache_path: Path) -> list:
+    """Names of the cached tag folders, without the manifest file."""
+    return sorted(entry.name for entry in (cache_path / "tags").iterdir() if entry.is_dir())
+
+
 @pytest.fixture
 def cache_path(tmp_path):
     return tmp_path / "cache"
@@ -89,18 +94,18 @@ class TestFetchRulesetTags:
         }
 
         tags_dir = cache_path / "tags"
-        assert sorted(entry.name for entry in tags_dir.iterdir()) == ["dev-ruleset-v1.1.0", "ruleset-v1.0.0"]
+        assert sorted(entry.name for entry in tags_dir.iterdir()) == [".manifest.json", "dev-ruleset-v1.1.0", "ruleset-v1.0.0"]
         assert (tags_dir / "ruleset-v1.0.0" / "dist/spectral/basic-ruleset.yaml").read_text() == "rules: {}  # v1\n"
         assert (tags_dir / "dev-ruleset-v1.1.0" / "dist/spectral/basic-ruleset.yaml").read_text() == "rules: {}  # v2\n"
 
         # Plain file trees: no git metadata and no staging folders left behind.
         assert not (tags_dir / "ruleset-v1.0.0" / ".git").exists()
-        assert sorted(entry.name for entry in cache_path.iterdir()) == ["manifest.json", "tags"]
+        assert [entry.name for entry in cache_path.iterdir()] == ["tags"]
 
     def test_writes_manifest(self, source_repo, cache_path):
         fetch_ruleset_tags(source_repo["url"], ["ruleset-", "dev-ruleset-"], cache_path, TIMEOUT)
 
-        manifest = json.loads((cache_path / "manifest.json").read_text())
+        manifest = json.loads((cache_path / "tags" / ".manifest.json").read_text())
         assert manifest["repository"] == source_repo["url"]
         assert manifest["prefixes"] == ["ruleset-", "dev-ruleset-"]
         assert manifest["fetched_at"].endswith("Z")
@@ -115,7 +120,7 @@ class TestFetchRulesetTags:
         tags = fetch_ruleset_tags(source_repo["url"], ["dev-ruleset-"], cache_path, TIMEOUT)
 
         assert list(tags) == ["dev-ruleset-v1.1.0"]
-        assert [entry.name for entry in (cache_path / "tags").iterdir()] == ["dev-ruleset-v1.1.0"]
+        assert tag_names(cache_path) == ["dev-ruleset-v1.1.0"]
         assert read_manifest(cache_path)["tags"] == {"dev-ruleset-v1.1.0": source_repo["commit_2"]}
 
     def test_no_matching_tags_raises_and_keeps_cache(self, source_repo, cache_path):
@@ -124,7 +129,7 @@ class TestFetchRulesetTags:
         with pytest.raises(RulesetFetchError, match="No tags"):
             fetch_ruleset_tags(source_repo["url"], ["missing-"], cache_path, TIMEOUT)
 
-        assert [entry.name for entry in (cache_path / "tags").iterdir()] == ["ruleset-v1.0.0"]
+        assert tag_names(cache_path) == ["ruleset-v1.0.0"]
         assert list(read_manifest(cache_path)["tags"]) == ["ruleset-v1.0.0"]
 
     def test_only_unsupported_tags_raises(self, source_repo, cache_path):
@@ -165,25 +170,40 @@ class TestInterruptedSwap:
         assert run(source_repo["url"], ["ruleset-"], cache_path, TIMEOUT) == 0
 
         assert not (cache_path / ".previous-tags").exists()
-        assert [entry.name for entry in (cache_path / "tags").iterdir()] == ["ruleset-v1.0.0"]
+        assert tag_names(cache_path) == ["ruleset-v1.0.0"]
+
+    def test_killed_after_new_tags_in_place_serves_matching_manifest(self, source_repo, tmp_path, cache_path):
+        run(source_repo["url"], ["ruleset-"], cache_path, TIMEOUT)
+        # State left by a process killed after the new tree (ruleset- and dev-ruleset- tags) was
+        # renamed into place but before .previous-tags (ruleset- only) was deleted.
+        (cache_path / "tags").rename(cache_path / ".previous-tags")
+        fetch_ruleset_tags(source_repo["url"], ["ruleset-", "dev-ruleset-"], tmp_path / "other", TIMEOUT)
+        (tmp_path / "other" / "tags").rename(cache_path / "tags")
+
+        assert run(f"file://{tmp_path / 'missing'}", ["ruleset-"], cache_path, TIMEOUT) == 0
+
+        assert not (cache_path / ".previous-tags").exists()
+        assert tag_names(cache_path) == ["dev-ruleset-v1.1.0", "ruleset-v1.0.0"]
+        assert sorted(read_manifest(cache_path)["tags"]) == tag_names(cache_path)
 
     def test_failed_swap_keeps_previous_tags_and_manifest(self, source_repo, cache_path, monkeypatch):
         run(source_repo["url"], ["ruleset-"], cache_path, TIMEOUT)
         manifest_before = read_manifest(cache_path)
 
-        real_replace = Path.replace
+        real_rename = Path.rename
 
-        def failing_replace(self, target):
-            if Path(target).name == "manifest.json":
+        def failing_rename(self, target):
+            # Fail when the new tree from staging is moved into place.
+            if self.parent.name.startswith(".staging-") and Path(target).name == "tags":
                 raise OSError("disk full")
-            return real_replace(self, target)
+            return real_rename(self, target)
 
-        monkeypatch.setattr(Path, "replace", failing_replace)
+        monkeypatch.setattr(Path, "rename", failing_rename)
 
         with pytest.raises(RulesetFetchError, match="disk full"):
             fetch_ruleset_tags(source_repo["url"], ["ruleset-", "dev-ruleset-"], cache_path, TIMEOUT)
 
-        assert [entry.name for entry in (cache_path / "tags").iterdir()] == ["ruleset-v1.0.0"]
+        assert tag_names(cache_path) == ["ruleset-v1.0.0"]
         assert read_manifest(cache_path) == manifest_before
         assert not (cache_path / ".previous-tags").exists()
 
@@ -267,7 +287,8 @@ class TestReadManifest:
 
     def test_unreadable_manifest_returns_none(self, cache_path):
         cache_path.mkdir()
-        (cache_path / "manifest.json").write_text("not json")
+        (cache_path / "tags").mkdir()
+        (cache_path / "tags" / ".manifest.json").write_text("not json")
         assert read_manifest(cache_path) is None
 
 

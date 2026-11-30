@@ -110,7 +110,7 @@ fetches the matching tags into `GITHUB_TAG_CACHE_PATH`, and then starts the API.
 after the next restart (for example `oc rollout restart`); no image build or release is needed.
 
 For each tag, the fetcher writes the files to `<GITHUB_TAG_CACHE_PATH>/tags/<tag>/` and records the
-tag's commit in `<GITHUB_TAG_CACHE_PATH>/manifest.json`. It logs each tag with its commit, and
+tag's commit in `<GITHUB_TAG_CACHE_PATH>/tags/.manifest.json`. It logs each tag with its commit, and
 `/health` reports them under `components.rulesets`.
 
 If the fetch fails:

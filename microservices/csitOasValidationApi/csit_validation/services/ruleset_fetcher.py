@@ -6,7 +6,7 @@ entrypoint.sh runs this module before it starts the API:
     python -m csit_validation.services.ruleset_fetcher
 
 Only tags that start with one of VERSION_TAG_PREFIXES are fetched. Each tag is unpacked into
-<GITHUB_TAG_CACHE_PATH>/tags/<tag>/, and <GITHUB_TAG_CACHE_PATH>/manifest.json records the commit of
+<GITHUB_TAG_CACHE_PATH>/tags/<tag>/, and <GITHUB_TAG_CACHE_PATH>/tags/.manifest.json records the commit of
 every tag, so the exact ruleset content behind each version can be traced.
 
 If the fetch fails and the cache already holds tags from an earlier fetch (for example, when the
@@ -31,10 +31,12 @@ from typing import Dict, List, Optional, Sequence
 logger = logging.getLogger(__name__)
 
 TAGS_DIR_NAME = "tags"
-MANIFEST_FILE_NAME = "manifest.json"
+# Kept inside tags/ so the tags and the manifest that describes them are replaced by one rename.
+# Tag folders can't be named like this, because tag prefixes can't start with ".".
+MANIFEST_FILE_NAME = ".manifest.json"
 _STAGING_PREFIX = ".staging-"
-# The previous tags/ tree while a new one is swapped in. It is deleted only once the new tags/ and
-# manifest.json are both in place, so an interrupted swap can always be rolled back.
+# The previous tags/ tree while a new one is swapped in. It is deleted only once the new tags/ is in
+# place, so an interrupted swap can always be rolled back.
 _PREVIOUS_TAGS_DIR_NAME = ".previous-tags"
 _GLOB_CHARACTERS = set("*?[\\")
 
@@ -89,7 +91,7 @@ def validate_prefixes(prefixes: Sequence[str]) -> List[str]:
 
 def read_manifest(cache_path: Path) -> Optional[dict]:
     """Return the manifest written by the last successful fetch, or None when there is none."""
-    manifest_path = Path(cache_path) / MANIFEST_FILE_NAME
+    manifest_path = Path(cache_path) / TAGS_DIR_NAME / MANIFEST_FILE_NAME
     try:
         return json.loads(manifest_path.read_text(encoding="utf-8"))
     except FileNotFoundError:
@@ -191,10 +193,9 @@ def fetch_ruleset_tags(
             "tags": dict(sorted(tags.items())),
         }
 
-        manifest_tmp = staging / MANIFEST_FILE_NAME
-        manifest_tmp.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+        (new_tags_dir / MANIFEST_FILE_NAME).write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
 
-        _swap_in(cache_path, new_tags_dir, manifest_tmp)
+        _swap_in(cache_path, new_tags_dir)
         return tags
     except OSError as exc:
         raise RulesetFetchError(f"Could not write the ruleset cache {cache_path}: {exc}") from exc
@@ -202,14 +203,14 @@ def fetch_ruleset_tags(
         shutil.rmtree(staging, ignore_errors=True)
 
 
-def _swap_in(cache_path: Path, new_tags_dir: Path, new_manifest: Path) -> None:
+def _swap_in(cache_path: Path, new_tags_dir: Path) -> None:
     """
-    Replace tags/ and manifest.json with the new ones.
+    Replace tags/ with the new tree, which already holds its own .manifest.json.
 
     The current tags/ is moved to .previous-tags, outside the staging folder, and deleted only after
-    the new tags/ and manifest.json are both in place. If the swap fails part way, the previous tree
-    is restored here; if the process is killed part way, recover_interrupted_swap restores it on the
-    next start.
+    the new tags/ is in place. Because each tree carries its manifest, tags/ and its manifest always
+    come from the same fetch. If the swap fails part way, the previous tree is restored here; if the
+    process is killed part way, recover_interrupted_swap restores it on the next start.
     """
     tags_dir = cache_path / TAGS_DIR_NAME
     previous_tags_dir = cache_path / _PREVIOUS_TAGS_DIR_NAME
@@ -218,13 +219,8 @@ def _swap_in(cache_path: Path, new_tags_dir: Path, new_manifest: Path) -> None:
         tags_dir.rename(previous_tags_dir)
     try:
         new_tags_dir.rename(tags_dir)
-        new_manifest.replace(cache_path / MANIFEST_FILE_NAME)
     except OSError:
-        # Put the previous tree back so tags/ still matches the manifest.json from the last fetch.
-        if previous_tags_dir.is_dir():
-            if tags_dir.exists():
-                shutil.rmtree(tags_dir)
-            previous_tags_dir.rename(tags_dir)
+        recover_interrupted_swap(cache_path)
         raise
     shutil.rmtree(previous_tags_dir, ignore_errors=True)
 
@@ -233,7 +229,7 @@ def recover_interrupted_swap(cache_path: Path) -> None:
     """
     Undo a swap that did not finish. If tags/ is missing and .previous-tags exists, the swap stopped
     after the previous tree was moved aside, so move it back. If both exist, the new tags/ is in
-    place and .previous-tags is left over, so delete it.
+    place with its own manifest and .previous-tags is left over, so delete it.
     """
     tags_dir = Path(cache_path) / TAGS_DIR_NAME
     previous_tags_dir = Path(cache_path) / _PREVIOUS_TAGS_DIR_NAME

@@ -55,7 +55,7 @@ class TestHealth:
     def test_reports_versions_with_fetched_commits(self, client: TestClient, use_cache, tmp_path):
         cache = tmp_path / "cache"
         (cache / "tags" / "ruleset-v1.1.0" / "dist" / "spectral").mkdir(parents=True)
-        (cache / "manifest.json").write_text(json.dumps({
+        (cache / "tags" / ".manifest.json").write_text(json.dumps({
             "repository": "https://github.com/bcgov/itk-api-governance.git",
             "prefixes": ["ruleset-"],
             "fetched_at": "2026-11-25T00:00:00Z",
