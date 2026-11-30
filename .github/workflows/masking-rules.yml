@@ -18,6 +18,6 @@ jobs:
           base="https://raw.githubusercontent.com/bcgov/api-services-portal/dev/feeds/kong/masking"
           dir="microservices/gatewayApi/utils/masking"
           for file in rules.json cases.json; do
-            curl -fsSL "$base/$file" -o "/tmp/$file"
+            curl --proto "=https" --tlsv1.2 -fsSL "$base/$file" -o "/tmp/$file"
             diff -u "/tmp/$file" "$dir/$file"
           done
