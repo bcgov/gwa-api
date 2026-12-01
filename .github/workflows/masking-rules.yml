@@ -1,0 +1,23 @@
+name: Masking rules
+permissions:
+  contents: read
+
+on:
+  pull_request:
+  push:
+    branches: [dev, master, feature/*, fix/*, renovate/*]
+
+jobs:
+  compare-portal:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compare masking rules with the Portal
+        run: |
+          set -euo pipefail
+          base="https://raw.githubusercontent.com/bcgov/api-services-portal/dev/feeds/kong/masking"
+          dir="microservices/gatewayApi/utils/masking"
+          for file in rules.json cases.json; do
+            curl --proto "=https" --tlsv1.2 -fsSL "$base/$file" -o "/tmp/$file"
+            diff -u "/tmp/$file" "$dir/$file"
+          done
