@@ -88,6 +88,66 @@ def test_mask_replaces_platform_redis_literals():
     assert masked == "redis **** **** end"
 
 
+# Shape captured from `deck gateway diff` 1.53.1: blank lines between blocks,
+# certificate keys wrapped across real newlines, and route header values on
+# their own lines. The key body is fake.
+REAL_DECK_DIFF = """\
+updating certificate 8fc131ef-9752-43a4-ba70-eb10ba442d4e  {
+   "cert": "-----BEGIN CERTIFICATE-----
+MIIBCERTBODY
+-----END CERTIFICATE-----
+",
+-  "key": "-----BEGIN PRIVATE KEY-----
+OLDPRIVATEKEYDATA
+-----END PRIVATE KEY-----
+",
++  "key": "-----BEGIN PRIVATE KEY-----
+NEWPRIVATEKEYDATA
+-----END PRIVATE KEY-----
+",
+ }
+
+updating route maskfix-route  {
+   "headers": {
+     "X-Api-Key": [
+-      "old-header-secret"
++      "new-header-secret"
+     ]
+   }
+ }
+
+updating plugin rate-limiting for route maskfix-route  {
+   "config": {
+     "redis": {
+       "host": "redis.platform.internal",
+-      "password": "old-redis-secret",
++      "password": "new-redis-secret",
+       "username": "platform-user"
+     }
+   }
+ }
+"""
+
+
+def test_mask_real_deck_diff():
+    masked = mask(REAL_DECK_DIFF)
+    assert "BEGIN PRIVATE KEY" not in masked
+    assert "OLDPRIVATEKEYDATA" not in masked
+    assert "NEWPRIVATEKEYDATA" not in masked
+    assert "BEGIN CERTIFICATE" in masked
+    assert "MIIBCERTBODY" in masked
+    assert "old-header-secret" not in masked
+    assert "new-header-secret" not in masked
+    assert "old-redis-secret" not in masked
+    assert "new-redis-secret" not in masked
+    assert "redis.platform.internal" not in masked
+    assert "platform-user" not in masked
+
+
+def test_mask_allows_blank_lines():
+    assert mask("a\n\nb") == "a\n\nb"
+
+
 def test_mask_skips_empty_redis_literals(monkeypatch):
     from utils import masking
 

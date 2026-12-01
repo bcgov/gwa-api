@@ -205,8 +205,20 @@ def _mask_structured(key, parsed, path):
     return parsed
 
 
+def _secret_header_list(path):
+    # Route headers are {"X-Api-Key": ["value"]}. Deck prints each value on
+    # its own line, so the array key is the header name.
+    return (
+        len(path) >= 2
+        and path[-2] in rules["headerMaps"]
+        and is_secret_name(path[-1])
+    )
+
+
 def _mask_array_element(parsed, path):
     if isinstance(parsed, str):
+        if _secret_header_list(path) and is_maskable(parsed):
+            return MASK
         entry = mask_name_value_entry(parsed) if _name_value_list(path) else parsed
         return scrub_text(entry)
     if isinstance(parsed, (dict, list)):
@@ -229,7 +241,9 @@ def _split_comma(body):
 
 
 def _split_marker(line):
-    if line[:1] in "+- " and line[1:].lstrip()[:1] in '"{[]}':
+    # An empty string is a substring of every string, so line[:1] must be a
+    # real character. Deck prints a blank line after every update block.
+    if line and line[0] in "+- " and line[1:].lstrip()[:1] in '"{[]}':
         return line[0], line[1:]
     return "", line
 
@@ -333,9 +347,22 @@ def _mask_deck_text(payload):
     return text
 
 
+def _scrub_private_keys(text):
+    # Only this rule may see the joined diff. The other text rules treat a
+    # JSON line as an assignment and would mask values the field rules keep.
+    for rule in text_rules:
+        if rule["name"] == "private-key-block":
+            return apply_text_rule(text, rule)
+    return text
+
+
 def mask(payload):
-    """Mask deck stdout, then the platform Redis password and host."""
-    returned = _mask_deck_text(payload)
+    """Mask deck stdout, then the platform Redis password and host.
+
+    Deck prints certificate keys across real newlines, so the line walk cannot
+    see a whole PEM. The private-key rule matches across those newlines.
+    """
+    returned = _scrub_private_keys(_mask_deck_text(payload))
     redis = conf["plugins"]["rate_limiting"]
     for val in (redis["redis_password"], redis["redis_host"]):
         if isinstance(val, str) and val != "":
