@@ -3,7 +3,6 @@
 name: Build
 permissions:
   contents: read
-  packages: write
 
 # Controls when the action will run. Triggers the workflow on push or pull request
 # events but only for the master branch
@@ -88,8 +87,6 @@ jobs:
           cd microservices/csitOasValidationApi
           poetry env use python3.14
           poetry install --no-root
-          ./checkout-ruleset-tags.sh ruleset_tag_cache || true
-          export GITHUB_TAG_CACHE_PATH="$(realpath -m ./ruleset_tag_cache)"
           poetry run coverage run --branch -m pytest -s -v
           poetry run coverage xml
 
@@ -112,6 +109,9 @@ jobs:
     needs: sonar-scan
     name: Docker Image for gwa-api
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write # push to ghcr.io
     steps:
       - uses: actions/checkout@v4
         with:
@@ -158,6 +158,9 @@ jobs:
     needs: sonar-scan
     name: Docker Image for gwa-scheduler
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write # push to ghcr.io
     steps:
       - uses: actions/checkout@v4
         with:
@@ -204,6 +207,9 @@ jobs:
     needs: sonar-scan
     name: Docker Image for gwa-kube-api
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write # push to ghcr.io
     steps:
       - uses: actions/checkout@v4
         with:
@@ -250,6 +256,9 @@ jobs:
     needs: sonar-scan
     name: Docker Image for gwa-compatibility-api
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write # push to ghcr.io
     steps:
       - uses: actions/checkout@v4
         with:
@@ -296,6 +305,9 @@ jobs:
     needs: sonar-scan
     name: Docker Image for gwa-csit-oas-validation-api
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write # push to ghcr.io
     steps:
       - uses: actions/checkout@v4
         with:
@@ -342,6 +354,9 @@ jobs:
     needs: sonar-scan
     name: Docker Image for gwa-sdx-ca-token-api
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write # push to ghcr.io
     steps:
       - uses: actions/checkout@v4
         with:
