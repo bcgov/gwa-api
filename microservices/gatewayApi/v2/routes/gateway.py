@@ -23,6 +23,7 @@ from utils.validators import host_valid, validate_upstream, validate_route_paths
 from utils.transforms import plugins_transformations, add_version_if_missing
 from utils.masking import mask
 from utils.deck import deck_cmd_sync_diff, deck_cmd_validate
+from utils.go_yaml import dump_for_go
 from utils.get_data_plane import get_data_plane_config
 from clients.compatibility import check_kong3_compatibility
 
@@ -278,9 +279,10 @@ def write_config(namespace: str) -> object:
         #if kong2_config:
         #    gw_config = kong2_config
 
-        # After enrichments, dump config to file
+        # After enrichments, dump config to file for deck (Go), quoting strings
+        # such as 12345E67 that deck would otherwise read as numbers (APS-5207)
         with open("%s/%s" % (tempFolder, 'config-%02d.yaml' % index), 'w') as file:
-            yaml.dump(gw_config, file)
+            dump_for_go(gw_config, file)
 
         #######################
         # Validations
