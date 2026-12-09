@@ -21,10 +21,11 @@ import re
 
 import yaml
 
-# YAML 1.2 floats that PyYAML does not resolve as floats, so would write plain
-_GO_FLOAT = re.compile(r'''^[-+]?(?:\.[0-9]+|[0-9]+(?:\.[0-9]*)?)(?:[eE][-+]?[0-9]+)$''')
+# YAML 1.2 floats that PyYAML does not resolve as floats, so would write plain.
+# re.ASCII keeps \d to 0-9, as in Go's float syntax.
+_GO_FLOAT = re.compile(r'''^[-+]?(?:\.\d+|\d+(?:\.\d*)?)[eE][-+]?\d+$''', re.ASCII)
 _GO_OCTAL_INT = re.compile(r'''^[-+]?0o[0-7]+$''')
-_GO_SHORT_BOOL = re.compile(r'''^(?:y|Y|n|N)$''')
+_GO_SHORT_BOOL = re.compile(r'''^[yYnN]$''')
 
 
 class GoCompatibleDumper(yaml.Dumper):
