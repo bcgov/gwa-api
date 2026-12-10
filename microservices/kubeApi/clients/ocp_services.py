@@ -8,7 +8,7 @@ from subprocess import Popen, PIPE, STDOUT
 from templates.v1.services import SERVICE, SERVICE_HEAD
 from config import settings
 from fastapi.logger import logger
-from clients.ocp_routes import kubectl_apply
+from clients.ocp_routes import kubectl_apply, get_resources_in_select_tag_scope
 
 def apply_services(root_path):
     kubectl_apply("%s/services-current.yaml" % root_path)
@@ -27,21 +27,10 @@ def delete_services(root_path):
 
 def prepare_mismatched_services(select_tag, hosts, root_path):
 
-    args = [
-        "kubectl", "get", "services", "-l", "aps-select-tag=%s" % select_tag, "-o", "json"
-    ]
-    run = Popen(args, stdout=PIPE, stderr=PIPE)
-    out, err = run.communicate()
-    if run.returncode != 0:
-        ERR_MSG="Failed to get existing services"
-        logger.error(ERR_MSG, out, err)
-        raise Exception(ERR_MSG)
-
     current_services = []
 
-    existing = json.loads(out)
-    for route in existing['items']:
-        current_services.append(route['metadata']['name'])
+    for service in get_resources_in_select_tag_scope("services", select_tag):
+        current_services.append(service['metadata']['name'])
 
     delete_list = []
     for service_name in current_services:

@@ -95,22 +95,67 @@ def delete_routes(root_path):
         logger.error("%s : %s %s" % (ERR_MSG, out, err))
         raise Exception(ERR_MSG)
 
-def prepare_mismatched_routes(select_tag, hosts, root_path):
+def get_select_tag_namespace(select_tag):
+    """Return the gateway for an unqualified select tag ('ns.<gateway>'), else None.
 
-    args = [
-        "kubectl", "get", "routes", "-l", "aps-select-tag=%s" % select_tag, "-o", "json"
-    ]
-    run = Popen(args, stdout=PIPE, stderr=PIPE)
-    out, err = run.communicate()
-    if run.returncode != 0:
-        ERR_MSG="Failed to get existing routes"
-        logger.error("%s : %s %s" % (ERR_MSG, out, err))
-        raise Exception(ERR_MSG)
+    A qualified select tag looks like 'ns.<gateway>.<qualifier>'.
+    """
+    parts = select_tag.split('.')
+    if len(parts) == 2 and parts[0] == 'ns' and parts[1] != '':
+        return parts[1]
+    return None
+
+
+def is_in_select_tag_scope(select_tag, resource_select_tag):
+    """Whether a resource labelled resource_select_tag belongs to select_tag.
+
+    gwa-api adds the base tag 'ns.<gateway>' to every entity tagged
+    'ns.<gateway>.<qualifier>', so 'deck sync --select-tag ns.<gateway>'
+    manages the qualified entities too. An unqualified select tag therefore
+    covers every 'ns.<gateway>.*' resource, and a qualified one only itself.
+    """
+    if resource_select_tag == select_tag:
+        return True
+    if get_select_tag_namespace(select_tag) is None or resource_select_tag is None:
+        return False
+    return resource_select_tag.startswith("%s." % select_tag)
+
+
+def get_resources_in_select_tag_scope(kind, select_tag):
+    """List the OCP resources of a kind that are in scope for select_tag."""
+    selectors = ["aps-select-tag=%s" % select_tag]
+    ns = get_select_tag_namespace(select_tag)
+    if ns is not None:
+        selectors.append("aps-namespace=%s" % ns)
+
+    items = {}
+    for selector in selectors:
+        args = [
+            "kubectl", "get", kind, "-l", selector, "-o", "json"
+        ]
+        run = Popen(args, stdout=PIPE, stderr=PIPE)
+        out, err = run.communicate()
+        if run.returncode != 0:
+            ERR_MSG="Failed to get existing %s" % kind
+            logger.error("%s : %s %s" % (ERR_MSG, out, err))
+            raise Exception(ERR_MSG)
+
+        for item in json.loads(out)['items']:
+            name = item['metadata']['name']
+            if selector.startswith("aps-select-tag="):
+                items[name] = item
+            else:
+                labels = item['metadata'].get('labels') or {}
+                if is_in_select_tag_scope(select_tag, labels.get('aps-select-tag')):
+                    items[name] = item
+    return list(items.values())
+
+
+def prepare_mismatched_routes(select_tag, hosts, root_path):
 
     current_routes = []
 
-    existing = json.loads(out)
-    for route in existing['items']:
+    for route in get_resources_in_select_tag_scope("routes", select_tag):
         current_routes.append(route['metadata']['name'])
 
     delete_list = []
